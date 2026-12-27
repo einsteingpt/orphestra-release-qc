@@ -53,10 +53,34 @@ function inspectWav(buf, size, minBits, minRate) {
   }
   let pos = 12;
   let fmt = null;
-  let dataSize = 0;
+  let dataSize = 0n;
+  let ds64DataSize = null;
+  const ds64ChunkSizes = new Map();
   while (pos + 8 <= buf.length) {
     const id = buf.toString('ascii', pos, pos + 4);
     const sz = buf.readUInt32LE(pos + 4);
+    let chunkSize = BigInt(sz);
+    if (container === 'RF64' && id === 'ds64' && sz >= 28 && pos + 36 <= buf.length) {
+      ds64DataSize = buf.readBigUInt64LE(pos + 16);
+      const tableLen = buf.readUInt32LE(pos + 32);
+      const entryStart = pos + 36;
+      const entryEnd = Math.min(buf.length, pos + 8 + sz);
+      for (let i = 0; i < tableLen; i += 1) {
+        const off = entryStart + i * 12;
+        if (off + 12 > entryEnd) break;
+        const entryId = buf.toString('ascii', off, off + 4);
+        ds64ChunkSizes.set(entryId, buf.readBigUInt64LE(off + 4));
+      }
+    } else if (container === 'RF64' && sz === 0xffffffff) {
+      if (id === 'data' && ds64DataSize !== null) {
+        chunkSize = ds64DataSize;
+      } else if (ds64ChunkSizes.has(id)) {
+        chunkSize = ds64ChunkSizes.get(id);
+      } else {
+        break;
+      }
+    }
+
     if (id === 'fmt ' && pos + 24 <= buf.length) {
       const formatTag = buf.readUInt16LE(pos + 8);
       const containerBits = buf.readUInt16LE(pos + 22);
@@ -71,16 +95,20 @@ function inspectWav(buf, size, minBits, minRate) {
         bitsPerSample,
       };
     } else if (id === 'data') {
-      dataSize = sz;
+      dataSize = chunkSize;
     }
-    pos += 8 + sz + (sz % 2);
+
+    const pad = chunkSize % 2n;
+    const nextPos = BigInt(pos) + 8n + chunkSize + pad;
+    if (nextPos > BigInt(buf.length)) break;
+    pos = Number(nextPos);
   }
   if (!fmt) return { ok: false, spec: 'missing fmt chunk', note: 'WAV fmt header unreadable in first 64KB' };
   const warnings = [];
   if (fmt.bitsPerSample < minBits) warnings.push(`bit depth ${fmt.bitsPerSample} < ${minBits}`);
   if (fmt.sampleRate < minRate) warnings.push(`sample rate ${fmt.sampleRate}Hz < ${minRate}Hz`);
   if (fmt.formatTag !== 1 && fmt.formatTag !== 3 && fmt.formatTag !== 0xfffe) warnings.push(`non-PCM tag ${fmt.formatTag}`);
-  if (container === 'RIFF' && dataSize === 0 && size <= 65536) warnings.push('empty data chunk');
+  if (container === 'RIFF' && dataSize === 0n && size <= 65536) warnings.push('empty data chunk');
   const tagLabel = container === 'RF64' ? ' RF64' : '';
   const spec = `${fmt.bitsPerSample}-bit / ${(fmt.sampleRate / 1000).toFixed(1)}kHz / ${fmt.channels}ch${tagLabel}`;
   return { ok: warnings.length === 0, spec, note: warnings.join('; ') || 'Header OK' };
