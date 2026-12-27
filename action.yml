@@ -1,0 +1,45 @@
+name: Orphestra Release QC
+description: Zero-upload CI header & lossless sanity audit for WAV, FLAC, MP3, MP4, and MOV release assets.
+author: Orphestra (https://orphestra.io)
+branding:
+  icon: check-circle
+  color: blue
+
+inputs:
+  path:
+    description: Relative directory or file path to scan for audio/video release assets.
+    required: false
+    default: "."
+  min_wav_bits:
+    description: Minimum expected WAV bit depth (e.g. 16 or 24).
+    required: false
+    default: "16"
+  min_sample_rate:
+    description: Minimum expected WAV/FLAC sample rate in Hz (e.g. 44100).
+    required: false
+    default: "44100"
+  fail_on_warning:
+    description: Exit non-zero if any release asset triggers a QC warning.
+    required: false
+    default: "false"
+
+outputs:
+  checked_count:
+    description: Total number of release assets scanned.
+    value: ${{ steps.qc.outputs.checked_count }}
+  flagged_count:
+    description: Total number of assets with warnings or invalid headers.
+    value: ${{ steps.qc.outputs.flagged_count }}
+
+runs:
+  using: composite
+  steps:
+    - name: Run Orphestra Release QC (zero-upload)
+      id: qc
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_MIN_WAV_BITS: ${{ inputs.min_wav_bits }}
+        INPUT_MIN_SAMPLE_RATE: ${{ inputs.min_sample_rate }}
+        INPUT_FAIL_ON_WARNING: ${{ inputs.fail_on_warning }}
+      run: node "${{ github.action_path }}/index.mjs"
